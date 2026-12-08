@@ -1,4 +1,4 @@
-import { AgentContext, injectable } from '@credo-ts/core'
+import { AgentContext, CredoError, injectable } from '@credo-ts/core'
 import type { DidCommConnectionRecord } from '@credo-ts/didcomm'
 import { DidCommConnectionService, DidCommMessageSender, DidCommOutboundMessageContext } from '@credo-ts/didcomm'
 import type {
@@ -7,7 +7,7 @@ import type {
   DidCommDrpcResponse,
   DidCommDrpcResponseMessage,
 } from './messages'
-import { DidCommDrpcRole } from './models'
+import { DidCommDrpcRole, DidCommDrpcState } from './models'
 import type { DidCommDrpcRecord } from './repository/DidCommDrpcRecord'
 import { DidCommDrpcService } from './services'
 
@@ -31,7 +31,12 @@ export class DidCommDrpcApi {
   }
 
   /**
-   * sends the request object to the connection and returns a function that will resolve to the response
+   * Sends the request object to the connection and returns a function that will resolve to the response.
+   *
+   * Throws before anything is sent when the request is not valid JSON-RPC, is an empty batch, or
+   * uses a reserved `rpc.` method. The returned function resolves to `undefined` on timeout, and
+   * rejects when the server abandons the exchange with a problem report.
+   *
    * @param connectionId the connection to send the request to
    * @param request the request object
    * @returns curried function that waits for the response with an optional timeout in milliseconds
@@ -43,45 +48,67 @@ export class DidCommDrpcApi {
     const connection = await this.connectionService.getById(this.agentContext, connectionId)
     const { requestMessage: drpcMessage, record: drpcMessageRecord } =
       await this.drpcMessageService.createRequestMessage(this.agentContext, request, connection.id)
-    const messageId = drpcMessage.id
-    await this.sendMessage(connection, drpcMessage, drpcMessageRecord)
-    return async (timeout?: number) => {
-      return await this.recvResponse(messageId, timeout)
-    }
-  }
 
-  /**
-   * Listen for a response that has a thread id matching the provided messageId
-   * @param messageId the id to match the response to
-   * @param timeoutMs the time in milliseconds to wait for a response
-   * @returns the response object
-   */
-  private async recvResponse(messageId: string, timeoutMs?: number): Promise<DidCommDrpcResponse | undefined> {
-    return new Promise((resolve) => {
-      let timeoutHandle: ReturnType<typeof setTimeout> | undefined
-      const listener = ({
-        drpcMessageRecord,
-        removeListener,
-      }: {
-        drpcMessageRecord: DidCommDrpcRecord
-        removeListener: () => void
-      }) => {
-        const response = drpcMessageRecord.response
-        if (drpcMessageRecord.threadId === messageId) {
-          clearTimeout(timeoutHandle)
-          removeListener()
-          resolve(response)
+    // Subscribe before sending, so a response arriving before the returned function is called
+    // cannot be missed
+    let settleResponse!: (response: DidCommDrpcResponse | undefined) => void
+    let rejectResponse!: (error: Error) => void
+    const responsePromise = new Promise<DidCommDrpcResponse | undefined>((resolve, reject) => {
+      settleResponse = resolve
+      rejectResponse = reject
+    })
+    // The rejection is also delivered through the promise returned to the caller; this handler
+    // only prevents an unhandled rejection when the caller never awaits the response
+    responsePromise.catch(() => {})
+
+    const removeResponseListener = this.drpcMessageService.createResponseListener(
+      this.agentContext,
+      ({ drpcMessageRecord: responseRecord, removeListener }) => {
+        if (responseRecord.threadId !== drpcMessageRecord.threadId || responseRecord.connectionId !== connection.id) {
+          return
+        }
+
+        removeListener()
+        if (responseRecord.state === DidCommDrpcState.Abandoned) {
+          rejectResponse(
+            new CredoError('DRPC exchange was abandoned: the server responded with a problem report', {
+              cause: new Error(JSON.stringify(responseRecord.metadata.get('problemReport'))),
+            })
+          )
+        } else {
+          settleResponse(responseRecord.response)
         }
       }
+    )
 
-      const cancelListener = this.drpcMessageService.createResponseListener(listener)
-      if (timeoutMs) {
-        timeoutHandle = setTimeout(() => {
-          cancelListener()
+    try {
+      await this.sendMessage(connection, drpcMessage, drpcMessageRecord)
+    } catch (error) {
+      removeResponseListener()
+      throw error
+    }
+
+    return (timeoutMs?: number) => {
+      if (timeoutMs === undefined) return responsePromise
+
+      return new Promise<DidCommDrpcResponse | undefined>((resolve, reject) => {
+        const timeoutHandle = setTimeout(() => {
+          removeResponseListener()
           resolve(undefined)
         }, timeoutMs)
-      }
-    })
+
+        responsePromise.then(
+          (response) => {
+            clearTimeout(timeoutHandle)
+            resolve(response)
+          },
+          (error) => {
+            clearTimeout(timeoutHandle)
+            reject(error)
+          }
+        )
+      })
+    }
   }
 
   /**
@@ -98,31 +125,30 @@ export class DidCommDrpcApi {
   > {
     return new Promise((resolve) => {
       let timeoutHandle: ReturnType<typeof setTimeout> | undefined
-      const listener = ({
-        drpcMessageRecord,
-        removeListener,
-      }: {
-        drpcMessageRecord: DidCommDrpcRecord
-        removeListener: () => void
-      }) => {
-        const request = drpcMessageRecord.request
-        if (request && drpcMessageRecord.role === DidCommDrpcRole.Server) {
-          clearTimeout(timeoutHandle)
-          removeListener()
-          resolve({
-            sendResponse: async (response: DidCommDrpcResponse) => {
-              await this.sendResponse({
-                connectionId: drpcMessageRecord.connectionId,
-                threadId: drpcMessageRecord.threadId,
-                response,
-              })
-            },
-            request,
-          })
+      const cancelListener = this.drpcMessageService.createRequestListener(
+        this.agentContext,
+        ({ drpcMessageRecord, removeListener }) => {
+          const request = drpcMessageRecord.request
+          if (
+            request &&
+            drpcMessageRecord.role === DidCommDrpcRole.Server &&
+            drpcMessageRecord.state === DidCommDrpcState.RequestReceived
+          ) {
+            clearTimeout(timeoutHandle)
+            removeListener()
+            resolve({
+              sendResponse: async (response: DidCommDrpcResponse) => {
+                await this.sendResponse({
+                  connectionId: drpcMessageRecord.connectionId,
+                  threadId: drpcMessageRecord.threadId,
+                  response,
+                })
+              },
+              request,
+            })
+          }
         }
-      }
-
-      const cancelListener = this.drpcMessageService.createRequestListener(listener)
+      )
 
       if (timeoutMs) {
         timeoutHandle = setTimeout(() => {

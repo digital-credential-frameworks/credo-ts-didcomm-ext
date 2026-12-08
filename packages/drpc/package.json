@@ -76,8 +76,6 @@
     }
   },
   "dependencies": {
-    "class-transformer": "0.5.1",
-    "class-validator": "^0.14.3",
     "zod": "^4.6.7"
   }
 }
