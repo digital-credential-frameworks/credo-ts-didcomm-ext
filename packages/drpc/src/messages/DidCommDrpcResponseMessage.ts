@@ -2,23 +2,21 @@ import { DidCommMessage, IsValidMessageType, parseMessageType } from '@credo-ts/
 import { Expose } from 'class-transformer'
 import type { DidCommDrpcErrorCode } from '../models'
 
-import { IsValidDrpcResponse } from '../models'
-
 export type DidCommDrpcResponse =
   | DidCommDrpcResponseObject
   | (DidCommDrpcResponseObject | Record<string, never>)[]
   | Record<string, never>
 
 export interface DidCommDrpcResponseError {
-  code: DidCommDrpcErrorCode
+  code: DidCommDrpcErrorCode | number
   message: string
-  // biome-ignore lint/suspicious/noExplicitAny: no explanation
+  // biome-ignore lint/suspicious/noExplicitAny: error data is defined by the server
   data?: any
 }
 
 export interface DidCommDrpcResponseObject {
   jsonrpc: string
-  // biome-ignore lint/suspicious/noExplicitAny: no explanation
+  // biome-ignore lint/suspicious/noExplicitAny: the result is defined by the server
   result?: any
   error?: DidCommDrpcResponseError
   id: string | number | null
@@ -38,7 +36,8 @@ export class DidCommDrpcResponseMessage extends DidCommMessage {
   @IsValidMessageType(DidCommDrpcResponseMessage.type)
   public readonly type = DidCommDrpcResponseMessage.type.messageTypeUri
 
+  // No JSON-RPC validation here: the client must accept any response without replying, so a
+  // malformed response must never fail inbound parsing (which would send a problem report)
   @Expose({ name: 'response' })
-  @IsValidDrpcResponse()
   public response!: DidCommDrpcResponse
 }

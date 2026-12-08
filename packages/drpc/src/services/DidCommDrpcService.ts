@@ -1,14 +1,21 @@
 import type { AgentContext, Query, QueryOptions } from '@credo-ts/core'
 import { EventEmitter, injectable } from '@credo-ts/core'
 import type { DidCommInboundMessageContext } from '@credo-ts/didcomm'
+import { DidCommProblemReportMessage } from '@credo-ts/didcomm'
 import type { DidCommDrpcRequestStateChangedEvent } from '../DidCommDrpcRequestEvents'
 import { DidCommDrpcRequestEventTypes } from '../DidCommDrpcRequestEvents'
 import type { DidCommDrpcResponseStateChangedEvent } from '../DidCommDrpcResponseEvents'
 import { DidCommDrpcResponseEventTypes } from '../DidCommDrpcResponseEvents'
-import type { DidCommDrpcRequest, DidCommDrpcResponse } from '../messages'
+import { assertValidOutgoingDrpcRequest, buildOutgoingDrpcResponse, classifyDrpcRequest } from '../jsonrpc'
+import type { DidCommDrpcProblemReportMessage, DidCommDrpcRequest, DidCommDrpcResponse } from '../messages'
 import { DidCommDrpcRequestMessage, DidCommDrpcResponseMessage } from '../messages'
-import { DidCommDrpcRole, DidCommDrpcState, isValidDrpcRequest, isValidDrpcResponse } from '../models'
+import { DidCommDrpcRole, DidCommDrpcState } from '../models'
 import { DidCommDrpcRecord, DidCommDrpcRepository } from '../repository'
+
+export interface DidCommDrpcListenerParams {
+  drpcMessageRecord: DidCommDrpcRecord
+  removeListener: () => void
+}
 
 @injectable()
 export class DidCommDrpcService {
@@ -21,6 +28,9 @@ export class DidCommDrpcService {
   }
 
   public async createRequestMessage(agentContext: AgentContext, request: DidCommDrpcRequest, connectionId: string) {
+    // Refuse to send anything that is not valid JSON-RPC, before any state is stored
+    assertValidOutgoingDrpcRequest(request)
+
     const drpcMessage = new DidCommDrpcRequestMessage({ request })
 
     const drpcMessageRecord = new DidCommDrpcRecord({
@@ -42,11 +52,16 @@ export class DidCommDrpcService {
     response: DidCommDrpcResponse,
     drpcRecord: DidCommDrpcRecord
   ) {
-    const drpcMessage = new DidCommDrpcResponseMessage({ response, threadId: drpcRecord.threadId })
-
+    drpcRecord.assertRole(DidCommDrpcRole.Server)
     drpcRecord.assertState(DidCommDrpcState.RequestReceived)
 
-    drpcRecord.response = response
+    // Validate against the stored request and add protocol-level entries (notification and
+    // invalid-entry handling) before anything is saved or sent
+    const outgoingResponse = buildOutgoingDrpcResponse(drpcRecord.request, response)
+
+    const drpcMessage = new DidCommDrpcResponseMessage({ response: outgoingResponse, threadId: drpcRecord.threadId })
+
+    drpcRecord.response = outgoingResponse
     drpcRecord.request = undefined
 
     await this.updateState(agentContext, drpcRecord, DidCommDrpcState.Completed)
@@ -55,9 +70,13 @@ export class DidCommDrpcService {
   }
 
   public createRequestListener(
-    callback: (params: { drpcMessageRecord: DidCommDrpcRecord; removeListener: () => void }) => void | Promise<void>
+    agentContext: AgentContext,
+    callback: (params: DidCommDrpcListenerParams) => void | Promise<void>
   ) {
     const listener = async (event: DidCommDrpcRequestStateChangedEvent) => {
+      // Ignore events from other tenants on the same event emitter
+      if (event.metadata.contextCorrelationId !== agentContext.contextCorrelationId) return
+
       const { drpcMessageRecord } = event.payload
       await callback({
         drpcMessageRecord,
@@ -73,9 +92,13 @@ export class DidCommDrpcService {
   }
 
   public createResponseListener(
-    callback: (params: { drpcMessageRecord: DidCommDrpcRecord; removeListener: () => void }) => void | Promise<void>
+    agentContext: AgentContext,
+    callback: (params: DidCommDrpcListenerParams) => void | Promise<void>
   ) {
     const listener = async (event: DidCommDrpcResponseStateChangedEvent) => {
+      // Ignore events from other tenants on the same event emitter
+      if (event.metadata.contextCorrelationId !== agentContext.contextCorrelationId) return
+
       const { drpcMessageRecord } = event.payload
       await callback({
         drpcMessageRecord,
@@ -89,6 +112,11 @@ export class DidCommDrpcService {
     }
   }
 
+  /**
+   * Processes a received response. Per RFC 0804 the client must never reply to a `response`
+   * message, even a malformed one, so the response is stored as received and only local errors
+   * (unknown thread, wrong state) throw.
+   */
   public async receiveResponse(messageContext: DidCommInboundMessageContext<DidCommDrpcResponseMessage>) {
     const connection = messageContext.assertReadyConnection()
     const drpcMessageRecord = await this.findByThreadAndConnectionId(
@@ -110,48 +138,127 @@ export class DidCommDrpcService {
     return drpcMessageRecord
   }
 
+  /**
+   * Processes a received request. Depending on the request this:
+   *
+   * - emits a request event for the controller to answer (valid calls or notifications),
+   * - returns an automatic `Invalid Request` response (empty batch or only invalid entries), or
+   * - returns a problem report (the request is not recognizable as JSON-RPC, per RFC 0804).
+   */
   public async receiveRequest(messageContext: DidCommInboundMessageContext<DidCommDrpcRequestMessage>) {
     const connection = messageContext.assertReadyConnection()
-    const record = await this.findByThreadAndConnectionId(
-      messageContext.agentContext,
-      connection.id,
-      messageContext.message.threadId
-    )
+    const threadId = messageContext.message.threadId
+    const record = await this.findByThreadAndConnectionId(messageContext.agentContext, connection.id, threadId)
 
     if (record) {
       throw new Error('DRPC message record already exists')
     }
+
+    const request = messageContext.message.request
+    const classified = classifyDrpcRequest(request)
+
+    // Unrecognizable as JSON-RPC: a response cannot be created, so the server sends a generic
+    // RFC 0035 problem report on the request thread and completes the exchange
+    if (!classified) {
+      const drpcMessageRecord = new DidCommDrpcRecord({
+        request,
+        connectionId: connection.id,
+        role: DidCommDrpcRole.Server,
+        state: DidCommDrpcState.Completed,
+        threadId,
+      })
+      await this.drpcMessageRepository.save(messageContext.agentContext, drpcMessageRecord)
+
+      const problemReportMessage = new DidCommProblemReportMessage({
+        description: { en: 'Request is not recognizable as a JSON-RPC request', code: 'invalid-request' },
+      })
+      problemReportMessage.setThread({ threadId })
+
+      return { record: drpcMessageRecord, problemReportMessage }
+    }
+
+    // Nothing for the controller to answer: an empty batch or only invalid entries gets an
+    // automatic JSON-RPC `Invalid Request` response
+    if (classified.calls.length === 0 && classified.notifications.length === 0) {
+      const response = buildOutgoingDrpcResponse(request, {})
+      const drpcMessageRecord = new DidCommDrpcRecord({
+        request,
+        response,
+        connectionId: connection.id,
+        role: DidCommDrpcRole.Server,
+        state: DidCommDrpcState.Completed,
+        threadId,
+      })
+      await this.drpcMessageRepository.save(messageContext.agentContext, drpcMessageRecord)
+
+      const responseMessage = new DidCommDrpcResponseMessage({ response, threadId })
+      return { record: drpcMessageRecord, responseMessage }
+    }
+
     const drpcMessageRecord = new DidCommDrpcRecord({
-      request: messageContext.message.request,
+      request,
       connectionId: connection.id,
       role: DidCommDrpcRole.Server,
       state: DidCommDrpcState.RequestReceived,
-      threadId: messageContext.message.id,
+      threadId,
     })
 
     await this.drpcMessageRepository.save(messageContext.agentContext, drpcMessageRecord)
     this.emitStateChangedEvent(messageContext.agentContext, drpcMessageRecord)
-    return drpcMessageRecord
+    return { record: drpcMessageRecord }
+  }
+
+  /**
+   * Processes a received problem report (the generic RFC 0035 type or `drpc/1.0/problem-report`),
+   * moving the matching client exchange to `abandoned`. Nothing is ever sent in reply.
+   */
+  public async receiveProblemReport(messageContext: DidCommInboundMessageContext<DidCommDrpcProblemReportMessage>) {
+    const connection = messageContext.assertReadyConnection()
+    const message = messageContext.message
+
+    const threadIds = [message.thread?.threadId, message.thread?.parentThreadId].filter(
+      (threadId): threadId is string => typeof threadId === 'string'
+    )
+
+    for (const threadId of threadIds) {
+      const record = await this.findByThreadAndConnectionId(messageContext.agentContext, connection.id, threadId)
+      if (record) return this.processProblemReport(messageContext.agentContext, record, message)
+    }
+
+    throw new Error('DRPC message record not found for problem report')
+  }
+
+  public async processProblemReport(
+    agentContext: AgentContext,
+    drpcRecord: DidCommDrpcRecord,
+    problemReport: DidCommProblemReportMessage
+  ) {
+    drpcRecord.assertRole(DidCommDrpcRole.Client)
+    drpcRecord.assertState(DidCommDrpcState.RequestSent)
+
+    drpcRecord.metadata.set('problemReport', {
+      type: problemReport.type,
+      description: problemReport.description,
+    })
+
+    await this.updateState(agentContext, drpcRecord, DidCommDrpcState.Abandoned)
+    return drpcRecord
   }
 
   private emitStateChangedEvent(agentContext: AgentContext, drpcMessageRecord: DidCommDrpcRecord) {
+    // Classify by role and state, not payload shape, so empty (`{}`) responses emit correctly and
+    // a server completing its own exchange is never mistaken for a client receiving a response
     if (
-      drpcMessageRecord.request &&
-      (isValidDrpcRequest(drpcMessageRecord.request) ||
-        (Array.isArray(drpcMessageRecord.request) &&
-          drpcMessageRecord.request.length > 0 &&
-          isValidDrpcRequest(drpcMessageRecord.request[0])))
+      drpcMessageRecord.state === DidCommDrpcState.RequestSent ||
+      drpcMessageRecord.state === DidCommDrpcState.RequestReceived
     ) {
       this.eventEmitter.emit<DidCommDrpcRequestStateChangedEvent>(agentContext, {
         type: DidCommDrpcRequestEventTypes.DidCommDrpcRequestStateChanged,
         payload: { drpcMessageRecord: drpcMessageRecord.clone() },
       })
     } else if (
-      drpcMessageRecord.response &&
-      (isValidDrpcResponse(drpcMessageRecord.response) ||
-        (Array.isArray(drpcMessageRecord.response) &&
-          drpcMessageRecord.response.length > 0 &&
-          isValidDrpcResponse(drpcMessageRecord.response[0])))
+      drpcMessageRecord.role === DidCommDrpcRole.Client &&
+      (drpcMessageRecord.state === DidCommDrpcState.Completed || drpcMessageRecord.state === DidCommDrpcState.Abandoned)
     ) {
       this.eventEmitter.emit<DidCommDrpcResponseStateChangedEvent>(agentContext, {
         type: DidCommDrpcResponseEventTypes.DidCommDrpcResponseStateChanged,

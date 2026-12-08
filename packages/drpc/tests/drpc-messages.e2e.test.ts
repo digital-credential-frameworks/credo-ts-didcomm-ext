@@ -44,7 +44,7 @@ const handleMessageOrError = async (
   }
   return {
     jsonrpc: '2.0',
-    id: message.id,
+    id: message.id ?? null,
     error: { code: DidCommDrpcErrorCode.METHOD_NOT_FOUND, message: 'Method not found' },
   }
 }
@@ -81,9 +81,11 @@ const sendAndRecieveBatch = async (
   const responseListener = await sender.modules.drpc.sendRequest(connectionRecord.id, message)
   const { request: batchRequest, sendResponse: sendBatchResponse } = await receiver.modules.drpc.recvRequest()
   const batchRequests = batchRequest as DidCommDrpcRequestObject[]
-  const batchResults: (DidCommDrpcResponseObject | Record<string, never>)[] = []
+  const batchResults: DidCommDrpcResponseObject[] = []
   for (const request of batchRequests) {
-    batchResults.push(await handleMessageOrError(messageHandlers, request))
+    const result = await handleMessageOrError(messageHandlers, request)
+    // Notifications (requests without an id) are processed but get no response entry
+    if ('id' in request) batchResults.push(result as DidCommDrpcResponseObject)
   }
   await sendBatchResponse(batchResults)
   const batchRecord = await responseListener()
@@ -111,16 +113,16 @@ describe('Drpc Messages E2E', () => {
 
     messageHandlers = new Map()
     messageHandlers.set('hello', async (message: DidCommDrpcRequestObject) => {
-      return { jsonrpc: '2.0', result: 'Hello', id: message.id }
+      return { jsonrpc: '2.0', result: 'Hello', id: message.id ?? null }
     })
     messageHandlers.set('add', async (message) => {
       const operands = message.params as number[]
       const result = operands.reduce((a, b) => a + b, 0)
-      return { jsonrpc: '2.0', result, id: message.id }
+      return { jsonrpc: '2.0', result, id: message.id ?? null }
     })
     messageHandlers.set('parseFoo', async (message) => {
       const params = message.params as { foo: string }
-      return { jsonrpc: '2.0', result: params.foo, id: message.id }
+      return { jsonrpc: '2.0', result: params.foo, id: message.id ?? null }
     })
   })
 
@@ -226,6 +228,7 @@ describe('Drpc Messages E2E', () => {
       notified = true
       return {}
     })
+    // A notification omits the id member; id: null would be a regular request
     const notifyRecord = await sendAndRecieve(
       aliceAgent,
       faberAgent,
@@ -233,12 +236,25 @@ describe('Drpc Messages E2E', () => {
       {
         jsonrpc: '2.0',
         method: 'notify',
+      },
+      messageHandlers
+    )
+    expect(notifyRecord).toEqual({})
+    expect(notified).toBe(true)
+
+    testLogger.test('Alice sends request with null id to Faber')
+    const nullIdRecord = await sendAndRecieve(
+      aliceAgent,
+      faberAgent,
+      aliceConnection,
+      {
+        jsonrpc: '2.0',
+        method: 'hello',
         id: null,
       },
       messageHandlers
     )
-    expect(notifyRecord).toMatchObject({})
-    expect(notified).toBe(true)
+    expect(nullIdRecord).toEqual({ jsonrpc: '2.0', result: 'Hello', id: null })
 
     testLogger.test('Alice sends batch notification to Faber')
     notified = false
@@ -249,20 +265,27 @@ describe('Drpc Messages E2E', () => {
       aliceConnection,
       [
         { jsonrpc: '2.0', method: 'hello', id: 1 },
-        { jsonrpc: '2.0', method: 'notify', id: null },
+        { jsonrpc: '2.0', method: 'notify' },
       ],
       messageHandlers
     )
-    expect(
-      (notifyBatchRecord as (DidCommDrpcResponseObject | Record<string, never>)[]).find(
-        (item) => (item as DidCommDrpcResponseObject)?.id === 1
-      )
-    ).toMatchObject({ jsonrpc: '2.0', result: 'Hello', id: 1 })
-    expect(
-      (notifyBatchRecord as (DidCommDrpcResponseObject | Record<string, never>)[]).find(
-        (item) => !(item as DidCommDrpcResponseObject)?.id
-      )
-    ).toMatchObject({})
+    // The notification gets no response entry, and no empty objects are sent inside the array
+    expect(notifyBatchRecord).toEqual([{ jsonrpc: '2.0', result: 'Hello', id: 1 }])
+    expect(notified).toBe(true)
+
+    testLogger.test('Alice sends all-notifications batch to Faber')
+    notified = false
+    const allNotificationsRecord = await sendAndRecieveBatch(
+      aliceAgent,
+      faberAgent,
+      aliceConnection,
+      [
+        { jsonrpc: '2.0', method: 'notify' },
+        { jsonrpc: '2.0', method: 'notify' },
+      ],
+      messageHandlers
+    )
+    expect(allNotificationsRecord).toEqual({})
     expect(notified).toBe(true)
   })
 
@@ -270,13 +293,16 @@ describe('Drpc Messages E2E', () => {
     messageHandlers.set('hello', async () => {
       return [] as unknown as DidCommDrpcResponseObject
     })
-    let error = false
-    try {
-      await aliceAgent.modules.drpc.sendRequest(aliceConnection.id, 'test' as unknown as DidCommDrpcRequest)
-    } catch {
-      error = true
-    }
-    expect(error).toBe(true)
+
+    // The client refuses to send anything that is not valid JSON-RPC
+    await expect(
+      aliceAgent.modules.drpc.sendRequest(aliceConnection.id, 'test' as unknown as DidCommDrpcRequest)
+    ).rejects.toThrow()
+    await expect(aliceAgent.modules.drpc.sendRequest(aliceConnection.id, [])).rejects.toThrow('empty batch')
+    await expect(
+      aliceAgent.modules.drpc.sendRequest(aliceConnection.id, { jsonrpc: '2.0', method: 'rpc.discover', id: 1 })
+    ).rejects.toThrow('reserved')
+
     await aliceAgent.modules.drpc.sendRequest(aliceConnection.id, {
       jsonrpc: '2.0',
       method: 'hello',
@@ -284,6 +310,7 @@ describe('Drpc Messages E2E', () => {
     })
     const { request, sendResponse } = await faberAgent.modules.drpc.recvRequest()
     const result = await handleMessageOrError(messageHandlers, request as DidCommDrpcRequestObject)
+    // The server refuses to send a response that does not match the request
     let responseError = false
     try {
       await sendResponse(result as DidCommDrpcResponseObject)
