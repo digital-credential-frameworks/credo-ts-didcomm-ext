@@ -1,5 +1,4 @@
 import { DidCommMessage, IsValidMessageType, parseMessageType } from '@credo-ts/didcomm'
-import { Expose } from 'class-transformer'
 
 export interface DidCommDrpcRequestObject {
   jsonrpc: string
@@ -27,6 +26,5 @@ export class DidCommDrpcRequestMessage extends DidCommMessage {
 
   // No JSON-RPC validation here: a malformed request must reach the service, which answers it
   // with a JSON-RPC error or a problem report instead of failing inbound message parsing
-  @Expose({ name: 'request' })
   public request!: DidCommDrpcRequest
 }

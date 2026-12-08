@@ -1,5 +1,4 @@
 import { DidCommMessage, IsValidMessageType, parseMessageType } from '@credo-ts/didcomm'
-import { Expose } from 'class-transformer'
 import type { DidCommDrpcErrorCode } from '../models'
 
 export type DidCommDrpcResponse =
@@ -38,6 +37,5 @@ export class DidCommDrpcResponseMessage extends DidCommMessage {
 
   // No JSON-RPC validation here: the client must accept any response without replying, so a
   // malformed response must never fail inbound parsing (which would send a problem report)
-  @Expose({ name: 'response' })
   public response!: DidCommDrpcResponse
 }
