@@ -1,0 +1,1 @@
+ALTER TYPE "public"."DidcommDrpcState" ADD VALUE 'abandoned';

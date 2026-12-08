@@ -6,7 +6,7 @@ import { exhaustiveArray } from '../util'
 
 export const didcommDrpcStates = exhaustiveArray(
   {} as DidCommDrpcState,
-  ['request-sent', 'request-received', 'completed'] as const
+  ['request-sent', 'request-received', 'completed', 'abandoned'] as const
 )
 export const didcommDrpcStateEnum = pgEnum('DidcommDrpcState', didcommDrpcStates)
 

@@ -91,4 +91,42 @@ describe('didcommDrpcBundle', () => {
     await repository.delete(agent.context, record)
     expect(await repository.findById(agent.context, record.id)).toBeNull()
   })
+
+  test('round-trips an abandoned record with a stored problem report', async () => {
+    const record = new DidCommDrpcRecord({
+      connectionId: 'connection-id',
+      threadId: 'abandoned-thread-id',
+      role: DidCommDrpcRole.Client,
+      state: DidCommDrpcState.Abandoned,
+      request: { jsonrpc: '2.0', method: 'hello', id: 1 },
+    })
+    record.metadata.set('problemReport', {
+      type: 'https://didcomm.org/notification/1.0/problem-report',
+      description: { en: 'Request is not recognizable as a JSON-RPC request', code: 'invalid-request' },
+    })
+    await repository.save(agent.context, record)
+
+    const stored = await repository.getById(agent.context, record.id)
+    expect(stored.state).toBe(DidCommDrpcState.Abandoned)
+    expect(stored).toEqual(record)
+
+    await repository.delete(agent.context, record)
+  })
+
+  test('loads a record saved by an older version with the request cleared on completion', async () => {
+    const record = new DidCommDrpcRecord({
+      connectionId: 'connection-id',
+      threadId: 'legacy-thread-id',
+      role: DidCommDrpcRole.Client,
+      state: DidCommDrpcState.Completed,
+      response: [{ jsonrpc: '2.0', result: 'Hello', id: 1 }, {}],
+    })
+    await repository.save(agent.context, record)
+
+    const stored = await repository.getById(agent.context, record.id)
+    expect(stored.request).toBeUndefined()
+    expect(stored.response).toEqual([{ jsonrpc: '2.0', result: 'Hello', id: 1 }, {}])
+
+    await repository.delete(agent.context, record)
+  })
 })
