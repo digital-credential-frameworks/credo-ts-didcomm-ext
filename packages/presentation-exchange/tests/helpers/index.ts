@@ -1,16 +1,34 @@
 import { NativeAskar } from '@askar-ts/nodejs'
 import { AskarModule } from '@credo-ts/askar'
 import type { AgentDependencies, InitConfig, InjectionToken, Module } from '@credo-ts/core'
-import { AgentConfig, AgentContext, ConsoleLogger, DependencyManager, Kms, LogLevel, utils } from '@credo-ts/core'
+import {
+  AgentConfig,
+  AgentContext,
+  ConsoleLogger,
+  DependencyManager,
+  defaultDocumentLoader,
+  Kms,
+  LogLevel,
+  utils,
+} from '@credo-ts/core'
 import type { DidCommModuleConfigOptions } from '@credo-ts/didcomm'
 import { DidCommModule } from '@credo-ts/didcomm'
 import { agentDependencies, NodeInMemoryKeyManagementStorage, NodeKeyManagementService } from '@credo-ts/node'
+import { presentationExchangeContexts } from '../../src'
+import { EXAMPLES_V1 } from './examplesV1Context'
 import { InMemoryWalletModule } from './InMemoryWalletModule'
 
 export { InMemoryStorageService } from './InMemoryStorageService'
 export { agentDependencies, InMemoryWalletModule }
 
 export const testLogger = new ConsoleLogger(LogLevel.Off)
+
+// The tests disable remote documents, so they resolve every context they use locally
+export const testDocumentLoader = (agentContext: AgentContext) =>
+  defaultDocumentLoader(agentContext, {
+    ...presentationExchangeContexts,
+    'https://www.w3.org/2018/credentials/examples/v1': EXAMPLES_V1,
+  })
 
 // DIDComm agents use Askar, as the in-memory KMS can't pack DIDComm v1 messages
 export function getAgentOptions<Modules extends Record<string, Module>>(

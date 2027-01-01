@@ -66,6 +66,23 @@ const modules = {
 }
 ```
 
+### JSON-LD context
+
+An `ldp_vp` presentation uses the Presentation Exchange submission context, `https://identity.foundation/presentation-exchange/submission/v1`, which Credo does not bundle. Add the package's copy to the document loader of the `JsonLdModule`, so Credo doesn't fetch the context over the network when it signs or verifies a presentation, and doesn't depend on what the remote server returns:
+
+```ts
+import { defaultDocumentLoader, JsonLdModule } from '@credo-ts/core'
+import { presentationExchangeContexts } from '@credo-ts/didcomm-presentation-exchange'
+
+const modules = {
+  jsonLd: new JsonLdModule({
+    documentLoader: (agentContext) => defaultDocumentLoader(agentContext, presentationExchangeContexts),
+  }),
+}
+```
+
+This is required if you set `disableRemoteDocuments`. Without it, Credo is unable to fetch the context from the network and presentation will fail.
+
 ### AnonCreds
 
 Presenting AnonCreds credentials as W3C presentations is opt-in. Pass the service from the `anoncreds` entry as the `anonCreds` option, and register the `AnonCredsModule` of `@credo-ts/anoncreds`:

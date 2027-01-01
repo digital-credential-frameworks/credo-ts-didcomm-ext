@@ -2,7 +2,7 @@ import type { AnonCredsRegistry, AnonCredsRevocationRegistryDefinition } from '@
 import { AnonCredsModule, BasicTailsFileService } from '@credo-ts/anoncreds'
 import { AnonCredsLinkSecretBindingProvider } from '@credo-ts/anoncreds/didcomm'
 import type { AgentContext } from '@credo-ts/core'
-import { Agent, CacheModule, CredoError, DidDocumentBuilder, InMemoryLruCache } from '@credo-ts/core'
+import { Agent, CacheModule, CredoError, DidDocumentBuilder, InMemoryLruCache, JsonLdModule } from '@credo-ts/core'
 import {
   DidCommCredentialEventTypes,
   DidCommCredentialV2Protocol,
@@ -14,7 +14,7 @@ import {
 import { NativeAnoncreds } from '@hyperledger/anoncreds-nodejs'
 import { DidCommDifPresentationExchangeProofFormatService } from '../../src'
 import { AnonCredsW3cCredentialService } from '../../src/anoncreds'
-import { getAgentOptions } from '../helpers'
+import { getAgentOptions, testDocumentLoader } from '../helpers'
 import { makeConnection, setupEventReplaySubjects, setupSubjectTransports } from '../helpers/didcomm'
 
 // Issuer and holder share a file system, so the holder finds the tails file where the issuer wrote it
@@ -65,6 +65,7 @@ const getAnonCredsModules = (endpoint: string, registries: [AnonCredsRegistry, .
       tailsFileService: new InMemoryTailsFileService(),
       anoncreds: NativeAnoncreds,
     }),
+    jsonLd: new JsonLdModule({ documentLoader: testDocumentLoader, disableRemoteDocuments: true }),
     cache: new CacheModule({ cache: new InMemoryLruCache({ limit: 100 }) }),
   }) as const
 

@@ -25,6 +25,7 @@ import {
   Hasher,
   JsonTransformer,
   TypedArrayEncoder,
+  W3cJsonLdVerifiablePresentation,
 } from '@credo-ts/core'
 import type { Descriptor, FieldV2, InputDescriptorV1, InputDescriptorV2 } from '@sphereon/pex-models'
 import type {
@@ -329,9 +330,12 @@ export class AnonCredsW3cCredentialService implements IAnonCredsW3cCredentialSer
     const anonCredsVerifierService =
       agentContext.dependencyManager.resolve<AnonCredsVerifierService>(AnonCredsVerifierServiceSymbol)
 
+    // AnonCreds rejects a W3C presentation with a presentation submission
+    const { presentation_submission: _, ...presentationWithoutSubmission } = JsonTransformer.toJSON(presentation)
+
     return await anonCredsVerifierService.verifyW3cPresentation(agentContext, {
       credentialsWithRevocationMetadata: credentialsWithMetadata,
-      presentation,
+      presentation: JsonTransformer.fromJSON(presentationWithoutSubmission, W3cJsonLdVerifiablePresentation),
       proofRequest: anonCredsProofRequest,
       schemas,
       credentialDefinitions,

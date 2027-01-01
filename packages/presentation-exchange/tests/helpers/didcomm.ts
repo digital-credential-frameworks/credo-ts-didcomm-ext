@@ -1,5 +1,5 @@
-import type { AgentContext, BaseEvent } from '@credo-ts/core'
-import { Agent, CacheModule, defaultDocumentLoader, InMemoryLruCache, JsonLdModule } from '@credo-ts/core'
+import type { BaseEvent } from '@credo-ts/core'
+import { Agent, CacheModule, InMemoryLruCache, JsonLdModule } from '@credo-ts/core'
 import type {
   DidCommAutoAcceptCredential,
   DidCommAutoAcceptProof,
@@ -22,22 +22,12 @@ import {
 import type { Observable } from 'rxjs'
 import { catchError, filter, firstValueFrom, lastValueFrom, map, ReplaySubject, Subject, take, timeout } from 'rxjs'
 import { DidCommDifPresentationExchangeProofFormatService } from '../../src'
-import { EXAMPLES_V1 } from './examplesV1Context'
-import { getAgentOptions } from './index'
+import { getAgentOptions, testDocumentLoader } from './index'
 import type { SubjectMessage } from './transport/SubjectInboundTransport'
 import { SubjectInboundTransport } from './transport/SubjectInboundTransport'
 import { SubjectOutboundTransport } from './transport/SubjectOutboundTransport'
 
 export type EventReplaySubject = ReplaySubject<BaseEvent>
-
-// The default document loader, plus the examples context that the test credentials use
-const testDocumentLoader = (agentContext: AgentContext) => {
-  const documentLoader = defaultDocumentLoader(agentContext)
-  return async (url: string) =>
-    url === 'https://www.w3.org/2018/credentials/examples/v1'
-      ? { contextUrl: null, documentUrl: url, document: EXAMPLES_V1 }
-      : documentLoader(url)
-}
 
 export function setupSubjectTransports(agents: Agent<{ didcomm: DidCommModule }>[]) {
   const subjectMap: Record<string, Subject<SubjectMessage>> = {}
@@ -169,7 +159,7 @@ export const getJsonLdModules = ({
         ],
       },
     }),
-    jsonLd: new JsonLdModule({ documentLoader: testDocumentLoader }),
+    jsonLd: new JsonLdModule({ documentLoader: testDocumentLoader, disableRemoteDocuments: true }),
     cache: new CacheModule({ cache: new InMemoryLruCache({ limit: 100 }) }),
   }) as const
 

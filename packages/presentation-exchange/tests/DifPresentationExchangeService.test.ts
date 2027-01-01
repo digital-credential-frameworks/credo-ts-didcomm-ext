@@ -4,13 +4,13 @@ import {
   ClaimFormat,
   DidDocumentBuilder,
   DidKey,
-  defaultDocumentLoader,
   Ed25519Signature2018,
   Ed25519Signature2020,
   getEd25519VerificationKey2020,
   getMultikey,
   InjectionSymbols,
   JsonEncoder,
+  JsonLdModule,
   JsonLdModuleConfig,
   JsonTransformer,
   Kms,
@@ -34,7 +34,13 @@ import {
 import { Subject } from 'rxjs'
 import type { DifPresentationExchangeDefinitionV2, IAnonCredsW3cCredentialService } from '../src'
 import { DifPresentationExchangeError, DifPresentationExchangeService } from '../src'
-import { agentDependencies, getAgentContext, InMemoryStorageService, InMemoryWalletModule } from './helpers'
+import {
+  agentDependencies,
+  getAgentContext,
+  InMemoryStorageService,
+  InMemoryWalletModule,
+  testDocumentLoader,
+} from './helpers'
 
 const agentContext = getAgentContext({
   registerInstances: [
@@ -42,7 +48,7 @@ const agentContext = getAgentContext({
     [InjectionSymbols.AgentDependencies, agentDependencies],
     [InjectionSymbols.Stop$, new Subject<boolean>()],
     [SignatureSuiteRegistry, new SignatureSuiteRegistry()],
-    [JsonLdModuleConfig, new JsonLdModuleConfig({ documentLoader: defaultDocumentLoader })],
+    [JsonLdModuleConfig, new JsonLdModuleConfig({ documentLoader: testDocumentLoader, disableRemoteDocuments: true })],
   ],
 })
 
@@ -674,7 +680,10 @@ describe('DifPresentationExchangeService', () => {
     const agent = new Agent({
       config: {},
       dependencies: agentDependencies,
-      modules: { inMemory: new InMemoryWalletModule() },
+      modules: {
+        inMemory: new InMemoryWalletModule(),
+        jsonLd: new JsonLdModule({ documentLoader: testDocumentLoader, disableRemoteDocuments: true }),
+      },
     })
     // did:web resolves from the local did record, and its document can hold an Ed25519VerificationKey2020 method
     const holderDid = 'did:web:holder-2020.example.com'

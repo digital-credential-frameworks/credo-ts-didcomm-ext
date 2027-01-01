@@ -262,7 +262,10 @@ export class DidCommDifPresentationExchangeProofFormatService
       jsonPresentation = parsedPresentation.toJSON()
     }
 
-    if (!jsonPresentation.presentation_submission) {
+    const presentationSubmission = jsonPresentation.presentation_submission as
+      | DifPresentationExchangeSubmission
+      | undefined
+    if (!presentationSubmission) {
       agentContext.config.logger.error(
         'Received presentation in PEX proof format without presentation submission. This should not happen.'
       )
@@ -278,7 +281,7 @@ export class DidCommDifPresentationExchangeProofFormatService
 
     try {
       this.presentationExchangeService.validatePresentationDefinition(request.presentation_definition)
-      this.presentationExchangeService.validatePresentationSubmission(jsonPresentation.presentation_submission)
+      this.presentationExchangeService.validatePresentationSubmission(presentationSubmission)
       this.presentationExchangeService.validatePresentation(request.presentation_definition, parsedPresentation)
 
       let verificationResult: W3cVerifyPresentationResult
@@ -303,14 +306,11 @@ export class DidCommDifPresentationExchangeProofFormatService
           return false
         }
 
-        if (
-          this.anonCreds &&
-          this.shouldVerifyWithAnonCredsW3cService(parsedPresentation, jsonPresentation.presentation_submission)
-        ) {
+        if (this.anonCreds && this.shouldVerifyWithAnonCredsW3cService(parsedPresentation, presentationSubmission)) {
           const proofVerificationResult = await this.anonCreds.verifyPresentation(agentContext, {
             presentation: parsedPresentation as W3cJsonLdVerifiablePresentation,
             presentationDefinition: request.presentation_definition,
-            presentationSubmission: jsonPresentation.presentation_submission,
+            presentationSubmission,
             challenge: request.options.challenge,
           })
 

@@ -138,7 +138,7 @@ export class DifPresentationExchangeService {
     // Pass it in with the vp prefix that pex adds to the paths of a submission it finds itself.
     const jwtVpSubmission =
       presentation.claimFormat === ClaimFormat.JwtVp
-        ? presentation.presentation.toJSON().presentation_submission
+        ? (presentation.presentation.toJSON().presentation_submission as DifPresentationExchangeSubmission | undefined)
         : undefined
 
     const result = this.pex.evaluatePresentation(
