@@ -11,6 +11,7 @@ DIDComm Extension modules for [Credo](https://github.com/openwallet-foundation/c
 | [@credo-ts/didcomm-drpc](packages/drpc)                       | DIDComm DRPC protocol                              |
 | [@credo-ts/didcomm-media-sharing](packages/media-sharing)     | DIDComm Media Sharing protocol                     |
 | [@credo-ts/didcomm-mrtd](packages/mrtd)                       | DIDComm Machine Readable Travel Documents protocol |
+| [@credo-ts/didcomm-presentation-exchange](packages/presentation-exchange) | DIF Presentation Exchange proof format (unreleased, Credo 0.8) |
 | [@credo-ts/didcomm-question-answer](packages/question-answer) | DIDComm Question Answer protocol                   |
 | [@credo-ts/didcomm-reactions](packages/reactions)             | DIDComm Message Reactions protocol                 |
 | [@credo-ts/didcomm-receipts](packages/receipts)               | DIDComm Message Receipts protocol                  |

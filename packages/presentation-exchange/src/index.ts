@@ -1,0 +1,5 @@
+export * from './DifPresentationExchangeError'
+export * from './DifPresentationExchangeService'
+export * from './formats'
+export * from './IAnonCredsW3cCredentialService'
+export * from './models'
