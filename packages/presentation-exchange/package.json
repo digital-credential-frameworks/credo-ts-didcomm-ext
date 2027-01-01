@@ -1,0 +1,67 @@
+{
+  "name": "@credo-ts/didcomm-presentation-exchange",
+  "private": true,
+  "type": "module",
+  "main": "./build/index.mjs",
+  "module": "./build/index.mjs",
+  "types": "./build/index.d.mts",
+  "version": "0.8.0",
+  "exports": {
+    ".": {
+      "types": "./build/index.d.mts",
+      "default": "./build/index.mjs"
+    },
+    "./anoncreds": {
+      "types": "./build/anoncreds/index.d.mts",
+      "default": "./build/anoncreds/index.mjs"
+    }
+  },
+  "files": [
+    "build"
+  ],
+  "license": "Apache-2.0",
+  "description": "DIF Presentation Exchange proof format for DIDComm in Credo",
+  "homepage": "https://github.com/openwallet-foundation/credo-ts-didcomm-ext/tree/main/packages/presentation-exchange",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/openwallet-foundation/credo-ts-didcomm-ext",
+    "directory": "packages/presentation-exchange"
+  },
+  "scripts": {
+    "build": "tsdown --config ./tsdown.config.ts",
+    "clean": "rimraf -rf ./build",
+    "compile": "tsc -p tsconfig.build.json",
+    "prepublishOnly": "pnpm run build",
+    "check-types": "tsc --noEmit -p tsconfig.build.json",
+    "test": "vitest"
+  },
+  "dependencies": {
+    "@animo-id/pex": "6.1.1",
+    "@astronautlabs/jsonpath": "^1.1.2",
+    "@sphereon/pex-models": "^2.3.2",
+    "@sphereon/ssi-types": "0.40.1"
+  },
+  "devDependencies": {
+    "@askar-ts/core": "0.8.0",
+    "@askar-ts/nodejs": "0.8.0",
+    "@credo-ts/anoncreds": "0.8.0-alpha-20270101122206",
+    "@credo-ts/askar": "0.8.0-alpha-20270101122206",
+    "@credo-ts/core": "0.8.0-alpha-20270101122206",
+    "@credo-ts/didcomm": "0.8.0-alpha-20270101122206",
+    "@credo-ts/node": "0.8.0-alpha-20270101122206",
+    "@hyperledger/anoncreds-nodejs": "0.6.0",
+    "@hyperledger/anoncreds-shared": "0.6.0",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2"
+  },
+  "peerDependencies": {
+    "@credo-ts/anoncreds": "^0.8.0-alpha",
+    "@credo-ts/core": "^0.8.0-alpha",
+    "@credo-ts/didcomm": "^0.8.0-alpha"
+  },
+  "peerDependenciesMeta": {
+    "@credo-ts/anoncreds": {
+      "optional": true
+    }
+  }
+}

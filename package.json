@@ -59,6 +59,8 @@
       "es5-ext"
     ],
     "onlyBuiltDependencies": [
+      "@askar-ts/nodejs",
+      "@hyperledger/anoncreds-nodejs",
       "@openwallet-foundation/askar-nodejs",
       "koffi"
     ]
